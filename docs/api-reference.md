@@ -1,4 +1,4 @@
-# API Reference (0.28.0)
+# API Reference (0.30.0)
 
 A plugin default-exports `{ activate(ctx), deactivate? }`. `activate` receives the **plugin context** (`ctx`), the only door to the host. Every `register*` call returns a **disposer** and is also auto-removed on unload, so you rarely call disposers yourself.
 
@@ -42,6 +42,23 @@ ctx.commands.register({
 - `when: "workspace"` hides the command from the palette, disables its menu item, and mutes its shortcut while no folder workspace is open.
 - `menu` lists the command in the desktop app's native File or View menu, with its shortcut beside it. The menu shows `title` as is and finds the command again by your plugin's id plus the command `id`, so ids need only be unique within your plugin. A title over 100 characters, or one with tabs or other control characters, stays in the palette but is not listed in the menu.
 - All three work in the sandbox.
+
+### Icon and action bar (API 0.30)
+
+```ts
+ctx.commands.register({
+  id: "board.open",
+  title: "Open Board",
+  icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5"/></svg>',
+  actionBar: true,                 // a button beside the tabs
+  when: "workspace",
+  run: () => ctx.ui.openTab("board"),
+});
+```
+
+- `icon` is SVG markup in a string, shown beside the title in the palette and on the action bar. Include the `xmlns` attribute. The app draws it as a mask in its own text color at 14 pixels, so only the shape counts, and the markup is never parsed into the page: scripts in it do not run and links in it load nothing.
+- `actionBar: true` adds a button to the row of icons beside the tabs, named after the command's `title`. It is the one way to reach a command on a phone besides the palette. A command without an `icon` gets no button; the command itself stays. With `when: "workspace"` the button is there only while a folder workspace is open.
+- Both work in the sandbox.
 
 ## `ctx.ui.addStatusBarItem`
 
@@ -168,6 +185,53 @@ const close = ctx.ui.openOverlay({
 - The host keeps its own ways out, so a bug in your overlay does not strand the user in a fullscreen layer: Escape closes the overlay before your own key handlers see it, and the host draws a small close button in the top corner (top right in left-to-right layouts). Leave both alone; do not cover the button or handle Escape yourself. Closing (by either, by the returned disposer, or by unloading the plugin) runs your cleanups and restores the window.
 - The overlay takes keyboard focus before `mount` runs; focus something of your own in `mount` if you need to. Focus returns to where it was on close.
 - If `mount` throws, the overlay closes instead of leaving an empty screen.
+- Not available in the sandbox.
+
+## `ctx.ui.registerTabView` and `ctx.ui.openTab` (API 0.30)
+
+Give your plugin a tab of its own beside the document tabs, for a view of the whole workspace. Same `mount` contract as the panels: `el` fills the content area. The graph core plugin is built this way.
+
+```ts
+ctx.ui.registerTabView({
+  id: "board",
+  title: () => ctx.i18n.t("com.you.board:title"),
+  icon: BOARD_ICON,                // optional, SVG markup like a command's
+  zoom: { in: zoomIn, out: zoomOut, reset: resetZoom },   // optional
+  mount(el, registerCleanup) {
+    const board = drawBoard(el);
+    registerCleanup(() => board.destroy());
+  },
+});
+
+ctx.commands.register({
+  id: "open",
+  title: "Open Board",
+  when: "workspace",
+  run: () => ctx.ui.openTab("board"),
+});
+```
+
+- `openTab(id)` opens the tab, or switches to it when it is already open: there is one tab per view. It throws for a view your plugin has not registered, and does nothing while no folder workspace is open.
+- The tab belongs to the open workspace. It comes back with the workspace's session and joins back and forward history, so your view must be able to draw itself with nothing but `ctx`. It closes with the workspace.
+- `mount` runs each time the tab comes to the front and your cleanups run each time it leaves, so keep what should outlast a tab switch (a camera, a selection) in your plugin, not in the element.
+- Save what the user edits as they edit it. Closing the window or the workspace does not wait for your cleanups, so a save started there can be lost.
+- If one of several view tabs was in front, the first of them in the tab bar is in front after a restart.
+- `title` is a function, called whenever the tab bar draws, so it can follow the language and the workspace.
+- `zoom` receives View > Zoom In, Zoom Out, and Actual Size while the tab is in front. Without it they do nothing there.
+- Disposing the view, or turning your plugin off, closes its tab and takes it out of history.
+- Throws without an `id`, a `title` function, and a `mount` function, or for an `icon` that is not a string.
+- Not available in the sandbox.
+
+## `ctx.ui.onThemeChange` (API 0.30)
+
+Run `listener` after the app's colors change: the switch between light and dark, the color scheme picked in Settings > Appearance, or a plugin stylesheet. It is for a view that draws with the values of the app's CSS variables, such as a canvas; anything styled with CSS follows by itself.
+
+```ts
+const read = () => getComputedStyle(document.documentElement).getPropertyValue("--color-accent");
+registerCleanup(ctx.ui.onThemeChange(() => redraw(read())));
+```
+
+- The new colors are in the document when `listener` runs.
 - Not available in the sandbox.
 
 ## `ctx.ui.addStyles`
@@ -484,10 +548,10 @@ Inside the sandbox:
 - `fetch` works only for hosts covered by your `network:<host>` permissions (the exact host or a subdomain of it). `XMLHttpRequest`, `WebSocket`, and `importScripts` are removed.
 - The available API subset is: `ctx.commands`, `ctx.ui.addStyles`, `ctx.ui.addColorScheme`, `ctx.exporters`, `ctx.documents`, `ctx.workspace` (still requires `workspace:read`), `ctx.assets`, `ctx.spellcheck.registerDictionary`, `ctx.settings`, `ctx.notify`, and `ctx.registerTranslations`.
 - Not available: `ctx.i18n`, which needs the app's strings.
-- Not available: `ctx.markdown` and the DOM-mount APIs (`addStatusBarItem`, `addSidebarPanel`, `addSettingsPanel`, `addWorkspaceSettingsPanel`, `openOverlay`), because they cannot cross the worker boundary.
+- Not available: `ctx.markdown` and the DOM-mount APIs (`addStatusBarItem`, `addSidebarPanel`, `addSettingsPanel`, `addWorkspaceSettingsPanel`, `openOverlay`, `registerTabView`), because they cannot cross the worker boundary.
 - Not available: `ctx.documents.getRenderedHtml`, so a sandboxed plugin reads document content only from an export the user runs.
 - Not available: `ctx.spellcheck.registerEngine`, because the editor checks each word as it paints and cannot wait on a worker.
-- Not available: the app state APIs (`ctx.ui.filterFileTree`, `ctx.documents.getActive` and `onActiveChange`, `ctx.workspace.getRoot` and `onChange`, `ctx.vault`, `ctx.navigation`) and workspace writes and settings (`ctx.workspace.createFile`, `getSettings`, and `setSettings`). Calling one throws an error that names it.
+- Not available: the app state APIs (`ctx.ui.filterFileTree`, `ctx.ui.openTab`, `ctx.ui.onThemeChange`, `ctx.documents.getActive` and `onActiveChange`, `ctx.workspace.getRoot` and `onChange`, `ctx.vault`, `ctx.navigation`) and workspace writes and settings (`ctx.workspace.createFile`, `getSettings`, and `setSettings`). Calling one throws an error that names it.
 
 Prefer the sandbox (the default) when your plugin needs network access or doesn't touch the UI; users can trust it with less.
 
