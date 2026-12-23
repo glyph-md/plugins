@@ -402,12 +402,12 @@ ctx.documents.registerDocumentView({
 ```
 
 - The app keeps everything around the document: it scrolls the view and remembers the position, finds text in it, prints it, and exports what you drew. Put the whole document in `el`, not only the part on screen.
-- View mode shows your view, split mode shows the source beside it, and edit mode shows the source alone. The source is never editable, and nothing is written to the file.
+- View mode shows your view, split mode shows the source beside it, and edit mode shows the source alone. While your view is registered the source cannot be edited, and nothing is written to the file.
 - `doc` is `{ path, getText(), onChange(listener) }`. `mount` runs each time the tab comes to the front and your cleanups run each time it leaves.
 - Registering a view also registers its extensions as a file type, with the same rules: the first registration for an extension wins, and the types Glyph opens itself are refused. **Open File** lists them under `title`.
 - While something is still drawing, set `aria-busy="true"` on its element and clear it when done. Print and every export wait for it.
 - What you draw is exported as it is, links included, so do not put anything there you would not ship.
-- If `mount` throws, the tab shows the source. Turning your plugin off does the same for tabs already open.
+- If `mount` throws, the tab shows the read-only source. Turning your plugin off shows the source in tabs already open too, but as an ordinary text file, which edit mode can change.
 - Not available in the sandbox.
 
 ### `ctx.documents.getRenderedHtml` (API 0.26)
