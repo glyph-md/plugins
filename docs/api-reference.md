@@ -351,6 +351,23 @@ ctx.markdown.registerFencedRenderer(
 - **API 0.25:** while an asynchronous render is still pending, set `aria-busy="true"` on `el` (or your element) and clear it when done. Print and every export wait for it.
 - **API 0.25:** `renderStatic(code)` returns markup (typically an SVG) that print, PDF, and website export put on white paper in place of your live render, which may be drawn in the app's dark colors. Wrap it in your own classes if your stylesheet should apply. The host sanitizes it and gives up after 15 seconds; a PDF or website page then shows the block's source. A website export also drops image references other than `data:` URLs from it, since your markup is not rewritten the way the page's own links are, so inline any images. Without it, the live render is used as is.
 
+### `ctx.markdown.mount` (API 0.30)
+
+Render a string of Markdown into an element of yours, the way the app renders a document: sanitized HTML, syntax highlighting, and whatever other plugins add (math, diagrams). The Jupyter notebooks core plugin draws its cells with it.
+
+```ts
+const body = document.createElement("div");
+body.className = "markdown-body"; // the app's document styles
+el.append(body);
+registerCleanup(ctx.markdown.mount(body, cell.source, { filePath: doc.path }));
+```
+
+- `filePath` is the document the Markdown belongs to. Relative images resolve against it.
+- Mount into an element you created, that nothing else renders into. Its content belongs to the app until you call the returned disposer. Disposing empties it, and turning your plugin off disposes every mount.
+- To change the Markdown, dispose and mount again on the same element in the same turn. What did not change stays in place.
+- Throws for something that is not an element, Markdown that is not a string, or an element that already holds a mount.
+- Not available in the sandbox.
+
 ## `ctx.documents` (API 0.25)
 
 Open a document type of your own. Files with the extensions you register open in the viewer, and their whole body renders as one fenced block of `language`, so pair it with a fenced renderer for that language. The renderer can save the file through `updateCode` (API 0.28).
@@ -359,10 +376,39 @@ Open a document type of your own. Files with the extensions you register open in
 ctx.documents.registerFileType({ extensions: ["puml"], language: "plantuml" });
 ```
 
-- Extensions are matched without the dot and ignoring case; the first registration for an extension wins. The language is letters, digits, `-`, and `_` (what the ` ```<language> ` lookup matches) and extensions letters and digits; types Glyph opens itself (markdown, notebooks, canvases, images, media) are refused.
+- Extensions are matched without the dot and ignoring case; the first registration for an extension wins. The language is letters, digits, `-`, and `_` (what the ` ```<language> ` lookup matches) and extensions letters and digits; types Glyph opens itself (markdown, canvases, images, media) are refused. **API 0.30:** `ipynb` is no longer refused, since a core plugin draws it; that plugin registers first, so yours takes over only while it is switched off.
 - The file is fenced at render time, so enabling or disabling your plugin re-renders an open tab in place; with no plugin claiming it, the file shows as plain source. Restoring a saved session waits up to five seconds for plugins, so a restored tab of your type opens once you have registered it.
 - Available in the sandbox (it is pure data), though a sandboxed plugin cannot register the fenced renderer itself.
 - Registered extensions are offered by **Open File**.
+
+### `ctx.documents.registerDocumentView` (API 0.30)
+
+Draw a whole document type yourself, read-only. Use it when one fenced block is not enough: a notebook, a log, a data file. The Jupyter notebooks core plugin is built this way.
+
+```ts
+ctx.documents.registerDocumentView({
+  id: "recipe",
+  extensions: ["recipe"],
+  language: "json",                            // highlights the source
+  title: () => ctx.i18n.t("com.you.recipe:title"),
+  mount(el, doc, registerCleanup) {
+    const draw = () => {
+      el.textContent = parseRecipe(doc.getText()).name;
+    };
+    draw();
+    registerCleanup(doc.onChange(draw));       // the file changed on disk
+  },
+});
+```
+
+- The app keeps everything around the document: it scrolls the view and remembers the position, finds text in it, prints it, and exports what you drew. Put the whole document in `el`, not only the part on screen.
+- View mode shows your view, split mode shows the source beside it, and edit mode shows the source alone. While your view is registered the source cannot be edited, and nothing is written to the file.
+- `doc` is `{ path, getText(), onChange(listener) }`. `mount` runs each time the tab comes to the front and your cleanups run each time it leaves.
+- Registering a view also registers its extensions as a file type, with the same rules: the first registration for an extension wins, and the types Glyph opens itself are refused. **Open File** lists them under `title`.
+- While something is still drawing, set `aria-busy="true"` on its element and clear it when done. Print and every export wait for it.
+- What you draw is exported as it is, links included, so do not put anything there you would not ship.
+- If `mount` throws, the tab shows the read-only source. Turning your plugin off shows the source in tabs already open too, but as an ordinary text file, which edit mode can change.
+- Not available in the sandbox.
 
 ### `ctx.documents.getRenderedHtml` (API 0.26)
 
@@ -548,7 +594,7 @@ Inside the sandbox:
 - `fetch` works only for hosts covered by your `network:<host>` permissions (the exact host or a subdomain of it). `XMLHttpRequest`, `WebSocket`, and `importScripts` are removed.
 - The available API subset is: `ctx.commands`, `ctx.ui.addStyles`, `ctx.ui.addColorScheme`, `ctx.exporters`, `ctx.documents`, `ctx.workspace` (still requires `workspace:read`), `ctx.assets`, `ctx.spellcheck.registerDictionary`, `ctx.settings`, `ctx.notify`, and `ctx.registerTranslations`.
 - Not available: `ctx.i18n`, which needs the app's strings.
-- Not available: `ctx.markdown` and the DOM-mount APIs (`addStatusBarItem`, `addSidebarPanel`, `addSettingsPanel`, `addWorkspaceSettingsPanel`, `openOverlay`, `registerTabView`), because they cannot cross the worker boundary.
+- Not available: `ctx.markdown` and the DOM-mount APIs (`addStatusBarItem`, `addSidebarPanel`, `addSettingsPanel`, `addWorkspaceSettingsPanel`, `openOverlay`, `registerTabView`, `ctx.documents.registerDocumentView`), because they cannot cross the worker boundary.
 - Not available: `ctx.documents.getRenderedHtml`, so a sandboxed plugin reads document content only from an export the user runs.
 - Not available: `ctx.spellcheck.registerEngine`, because the editor checks each word as it paints and cannot wait on a worker.
 - Not available: the app state APIs (`ctx.ui.filterFileTree`, `ctx.ui.openTab`, `ctx.ui.onThemeChange`, `ctx.documents.getActive` and `onActiveChange`, `ctx.workspace.getRoot` and `onChange`, `ctx.vault`, `ctx.navigation`) and workspace writes and settings (`ctx.workspace.createFile`, `getSettings`, and `setSettings`). Calling one throws an error that names it.
