@@ -187,6 +187,30 @@ const close = ctx.ui.openOverlay({
 - If `mount` throws, the overlay closes instead of leaving an empty screen.
 - Not available in the sandbox.
 
+## `ctx.ui.showContextMenu` (API 0.30)
+
+Open one of the app's own menus at a point, with its keyboard handling and styles.
+
+```ts
+el.addEventListener("contextmenu", (event) => {
+  event.preventDefault(); // or the app opens its own menu too
+  ctx.ui.showContextMenu({
+    x: event.clientX,
+    y: event.clientY,
+    items: [
+      { kind: "action", label: "Edit", onSelect: edit },
+      { kind: "submenu", label: "Color", items: [{ kind: "action", label: "Red", onSelect: red }] },
+      { kind: "separator" },
+      { kind: "action", label: "Delete", danger: true, onSelect: remove },
+    ],
+  });
+});
+```
+
+- One menu is open at a time; opening another closes the first. It closes when the user picks an entry or dismisses it, through the returned disposer, and when your plugin is turned off.
+- A submenu holds actions only. A malformed menu throws.
+- Not available in the sandbox.
+
 ## `ctx.ui.registerTabView` and `ctx.ui.openTab` (API 0.30)
 
 Give your plugin a tab of its own beside the document tabs, for a view of the whole workspace. Same `mount` contract as the panels: `el` fills the content area. The graph core plugin is built this way.
@@ -363,6 +387,7 @@ registerCleanup(ctx.markdown.mount(body, cell.source, { filePath: doc.path }));
 ```
 
 - `filePath` is the document the Markdown belongs to. Relative images resolve against it.
+- `onTaskToggle(line)` makes the checkboxes clickable. It receives the line, from 1, of the task in your Markdown: change the text there and mount it again.
 - Mount into an element you created, that nothing else renders into. Its content belongs to the app until you call the returned disposer. Disposing empties it, and turning your plugin off disposes every mount.
 - To change the Markdown, dispose and mount again on the same element in the same turn. What did not change stays in place.
 - Throws for something that is not an element, Markdown that is not a string, or an element that already holds a mount.
@@ -376,14 +401,14 @@ Open a document type of your own. Files with the extensions you register open in
 ctx.documents.registerFileType({ extensions: ["puml"], language: "plantuml" });
 ```
 
-- Extensions are matched without the dot and ignoring case; the first registration for an extension wins. The language is letters, digits, `-`, and `_` (what the ` ```<language> ` lookup matches) and extensions letters and digits; types Glyph opens itself (markdown, canvases, images, media) are refused. **API 0.30:** `ipynb` is no longer refused, since a core plugin draws it; that plugin registers first, so yours takes over only while it is switched off.
+- Extensions are matched without the dot and ignoring case; the first registration for an extension wins. The language is letters, digits, `-`, and `_` (what the ` ```<language> ` lookup matches) and extensions letters and digits; types Glyph opens itself (markdown, images, media) are refused. **API 0.30:** `ipynb` and `canvas` are no longer refused, since core plugins draw them; those register first, so yours takes over only while they are switched off.
 - The file is fenced at render time, so enabling or disabling your plugin re-renders an open tab in place; with no plugin claiming it, the file shows as plain source. Restoring a saved session waits up to five seconds for plugins, so a restored tab of your type opens once you have registered it.
 - Available in the sandbox (it is pure data), though a sandboxed plugin cannot register the fenced renderer itself.
 - Registered extensions are offered by **Open File**.
 
 ### `ctx.documents.registerDocumentView` (API 0.30)
 
-Draw a whole document type yourself, read-only. Use it when one fenced block is not enough: a notebook, a log, a data file. The Jupyter notebooks core plugin is built this way.
+Draw a whole document type yourself. Use it when one fenced block is not enough: a notebook, a log, a data file. The Jupyter notebooks and canvas core plugins are built this way. A view is read-only unless you make it [editable](#editable-document-views-api-030).
 
 ```ts
 ctx.documents.registerDocumentView({
@@ -403,16 +428,64 @@ ctx.documents.registerDocumentView({
 
 - The app keeps everything around the document: it scrolls the view and remembers the position, finds text in it, prints it, and exports what you drew. Put the whole document in `el`, not only the part on screen.
 - View mode shows your view, split mode shows the source beside it, and edit mode shows the source alone. While your view is registered the source cannot be edited, and nothing is written to the file.
-- `doc` is `{ path, getText(), onChange(listener) }`. `mount` runs each time the tab comes to the front and your cleanups run each time it leaves.
+- `icon` is SVG markup drawn beside your files in the file tree. `create: { title, icon, content }` adds a "New ..." entry to the file tree's menu and the empty workspace, which makes an `Untitled` file with your first extension holding `content`. `toText(text)` returns the prose in the document for the assistant and read aloud, which otherwise get nothing.
+- `doc` is `{ path, getText(), onChange(listener), getMode(), onModeChange(listener), commit(text) }`; the last three are for editable views. `mount` runs each time the tab comes to the front and your cleanups run each time it leaves.
 - Registering a view also registers its extensions as a file type, with the same rules: the first registration for an extension wins, and the types Glyph opens itself are refused. **Open File** lists them under `title`.
 - While something is still drawing, set `aria-busy="true"` on its element and clear it when done. Print and every export wait for it.
 - What you draw is exported as it is, links included, so do not put anything there you would not ship.
 - If `mount` throws, the tab shows the read-only source. Turning your plugin off shows the source in tabs already open too, but as an ordinary text file, which edit mode can change.
 - Not available in the sandbox.
 
+### Editable document views (API 0.30)
+
+With `editable: true` the view edits the document as well. It fills the tab in view and edit mode alike and scrolls itself, so it has no split mode, find, or print.
+
+```ts
+ctx.documents.registerDocumentView({
+  id: "recipe",
+  extensions: ["recipe"],
+  language: "json",
+  title: () => ctx.i18n.t("com.you.recipe:title"),
+  create: { title: () => ctx.i18n.t("com.you.recipe:new"), content: '{"name":""}' },
+  editable: true,
+  mount(el, doc, registerCleanup) {
+    const name = document.createElement("input");
+    const draw = () => {
+      name.value = parseRecipe(doc.getText()).name;
+      name.readOnly = doc.getMode() === "view";
+    };
+    const save = () => {
+      if (name.value !== parseRecipe(doc.getText()).name) doc.commit(JSON.stringify({ name: name.value }));
+    };
+    draw();
+    name.addEventListener("blur", save);
+    el.append(name);
+    registerCleanup(doc.onChange(draw));     // changed on disk, or undone
+    registerCleanup(doc.onModeChange(draw));
+    registerCleanup(save);                   // the tab left while the user was typing
+  },
+});
+```
+
+- `commit(text)` makes `text` the whole document, as one step of the tab's undo history. The app saves it like any other edit, Auto Save included. It returns `false` once the view or its tab is gone, and throws for a view that is not editable. `onChange` does not report your own commits.
+- Commit what the user is typing when its field loses focus: the app takes the focus away before it saves, exports, changes the mode, or closes the tab. After a save or an export it gives the focus back at once, so leave the field on screen for the user to go on typing. Commit in a cleanup too, the last moment a commit is taken.
+- Do not commit over text you could not read. Show an error instead, so the user's file stays as it is.
+- `exports` is how the view is exported; without it, it is not. `page(view, format)` returns the element for `html`, `epub`, or `docx`, and `board(view)` a drawing for one PDF page of its own size: boxes placed in CSS pixels, plus an SVG of the lines between them. Both answer at once, without a promise, or return `null` when there is nothing to export. `view.live` is what is on screen, to measure; `view.copy` is a copy to take apart. Move nodes out of the copy rather than cloning them.
+
+### `ctx.documents.imageUrl` (API 0.30)
+
+A URL for an `<img>` that shows an image a document names. `path` is relative to the folder of the document at `documentPath`.
+
+```ts
+const url = await ctx.documents.imageUrl("photos/cake.jpg", doc.path);
+if (url) img.src = url;
+```
+
+Resolves to `null` when `path` is not an image, or leads out of the workspace the document is in. Not available in the sandbox.
+
 ### `ctx.documents.getRenderedHtml` (API 0.26)
 
-The active document's rendered HTML, exactly as exporters receive it in `build` (app-only buttons stripped, images inlined), once diagrams and math have finished rendering. Resolves to `null` when no document is rendered: an empty window, a tab showing only the editor, or a canvas.
+The active document's rendered HTML, exactly as exporters receive it in `build` (app-only buttons stripped, images inlined), once diagrams and math have finished rendering. Resolves to `null` when no document is rendered: an empty window, a tab showing only the editor, or an editable document view.
 
 ```ts
 const html = await ctx.documents.getRenderedHtml();
@@ -496,6 +569,14 @@ ctx.navigation.openFile("Notes/Plan.md", { line: 12 });
 Opens a workspace file in a tab, or switches to its tab when it is already open. `path` is absolute (as `ctx.vault` and `ctx.workspace.listFiles` return them) or relative to the workspace root; a path outside the workspace throws, as does a call with no workspace open. It needs no permission. Not available in the sandbox.
 
 `line` is a 1-based source line: once the note's tab is open and rendered, the viewer scrolls to the block covering it and flashes it. It has no effect when the note is already open in another window (that window is raised instead) or when the tab shows no rendered view of the line (the editor alone, or a split view with scroll sync off).
+
+### `ctx.navigation.openExternal` (API 0.30)
+
+```ts
+ctx.navigation.openExternal("https://example.com");
+```
+
+Opens a link in the user's browser, or their mail or phone app, asking first when their settings say so. Throws for a scheme other than `http`, `https`, `mailto`, and `tel`. It needs no permission. Not available in the sandbox.
 
 ## `ctx.assets`
 
@@ -594,8 +675,8 @@ Inside the sandbox:
 - `fetch` works only for hosts covered by your `network:<host>` permissions (the exact host or a subdomain of it). `XMLHttpRequest`, `WebSocket`, and `importScripts` are removed.
 - The available API subset is: `ctx.commands`, `ctx.ui.addStyles`, `ctx.ui.addColorScheme`, `ctx.exporters`, `ctx.documents`, `ctx.workspace` (still requires `workspace:read`), `ctx.assets`, `ctx.spellcheck.registerDictionary`, `ctx.settings`, `ctx.notify`, and `ctx.registerTranslations`.
 - Not available: `ctx.i18n`, which needs the app's strings.
-- Not available: `ctx.markdown` and the DOM-mount APIs (`addStatusBarItem`, `addSidebarPanel`, `addSettingsPanel`, `addWorkspaceSettingsPanel`, `openOverlay`, `registerTabView`, `ctx.documents.registerDocumentView`), because they cannot cross the worker boundary.
-- Not available: `ctx.documents.getRenderedHtml`, so a sandboxed plugin reads document content only from an export the user runs.
+- Not available: `ctx.markdown` and the DOM-mount APIs (`addStatusBarItem`, `addSidebarPanel`, `addSettingsPanel`, `addWorkspaceSettingsPanel`, `openOverlay`, `showContextMenu`, `registerTabView`, `ctx.documents.registerDocumentView`), because they cannot cross the worker boundary.
+- Not available: `ctx.documents.imageUrl`, and `ctx.documents.getRenderedHtml`, so a sandboxed plugin reads document content only from an export the user runs.
 - Not available: `ctx.spellcheck.registerEngine`, because the editor checks each word as it paints and cannot wait on a worker.
 - Not available: the app state APIs (`ctx.ui.filterFileTree`, `ctx.ui.openTab`, `ctx.ui.onThemeChange`, `ctx.documents.getActive` and `onActiveChange`, `ctx.workspace.getRoot` and `onChange`, `ctx.vault`, `ctx.navigation`) and workspace writes and settings (`ctx.workspace.createFile`, `getSettings`, and `setSettings`). Calling one throws an error that names it.
 
