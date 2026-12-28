@@ -469,6 +469,7 @@ ctx.documents.registerDocumentView({
 
 - `commit(text)` makes `text` the whole document, as one step of the tab's undo history. The app saves it like any other edit, Auto Save included. It returns `false` once the view or its tab is gone, and throws for a view that is not editable. `onChange` does not report your own commits.
 - Commit what the user is typing when its field loses focus: the app takes the focus away before it saves, exports, changes the mode, or closes the tab. After a save or an export it gives the focus back at once, so leave the field on screen for the user to go on typing. Commit in a cleanup too, the last moment a commit is taken.
+- The view clips what it draws, a `position: fixed` element included.
 - Do not commit over text you could not read. Show an error instead, so the user's file stays as it is.
 - `exports` is how the view is exported; without it, it is not. `page(view, format)` returns the element for `html`, `epub`, or `docx`, and `board(view)` a drawing for one PDF page of its own size: boxes placed in CSS pixels, plus an SVG of the lines between them. Both answer at once, without a promise, or return `null` when there is nothing to export. `view.live` is what is on screen, to measure; `view.copy` is a copy to take apart. Move nodes out of the copy rather than cloning them.
 
