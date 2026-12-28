@@ -428,7 +428,7 @@ ctx.documents.registerDocumentView({
 
 - The app keeps everything around the document: it scrolls the view and remembers the position, finds text in it, prints it, and exports what you drew. Put the whole document in `el`, not only the part on screen.
 - View mode shows your view, split mode shows the source beside it, and edit mode shows the source alone. While your view is registered the source cannot be edited, and nothing is written to the file.
-- `icon` is SVG markup drawn beside your files in the file tree. `create: { title, icon, content }` adds a "New ..." entry to the file tree's menu and the empty workspace, which makes an `Untitled` file with your first extension holding `content`. `toText(text)` returns the prose in the document for the assistant and read aloud, which otherwise get nothing.
+- `icon` is SVG markup drawn beside your files wherever the app lists them. `create: { title, icon, content }` adds a "New ..." entry to the file tree's menu and the empty workspace, which makes an `Untitled` file with your first extension holding `content`. `toText(text)` returns the prose in the document for the assistant and read aloud, which otherwise get nothing.
 - `doc` is `{ path, getText(), onChange(listener), getMode(), onModeChange(listener), commit(text) }`; the last three are for editable views. `mount` runs each time the tab comes to the front and your cleanups run each time it leaves.
 - Registering a view also registers its extensions as a file type, with the same rules: the first registration for an extension wins, and the types Glyph opens itself are refused. **Open File** lists them under `title`.
 - While something is still drawing, set `aria-busy="true"` on its element and clear it when done. Print and every export wait for it.
@@ -470,6 +470,7 @@ ctx.documents.registerDocumentView({
 - `commit(text)` makes `text` the whole document, as one step of the tab's undo history. The app saves it like any other edit, Auto Save included. It returns `false` once the view or its tab is gone, and throws for a view that is not editable. `onChange` does not report your own commits.
 - Commit what the user is typing when its field loses focus: the app takes the focus away before it saves, exports, changes the mode, or closes the tab. After a save or an export it gives the focus back at once, so leave the field on screen for the user to go on typing. Commit in a cleanup too, the last moment a commit is taken.
 - The view clips what it draws, a `position: fixed` element included.
+- Escape leaves focus mode unless your view calls `preventDefault()` on it, so do that when Escape cancels something of yours.
 - Do not commit over text you could not read. Show an error instead, so the user's file stays as it is.
 - `exports` is how the view is exported; without it, it is not. `page(view, format)` returns the element for `html`, `epub`, or `docx`, and `board(view)` a drawing for one PDF page of its own size: boxes placed in CSS pixels, plus an SVG of the lines between them. Both answer at once, without a promise, or return `null` when there is nothing to export. `view.live` is what is on screen, to measure; `view.copy` is a copy to take apart. Move nodes out of the copy rather than cloning them.
 
